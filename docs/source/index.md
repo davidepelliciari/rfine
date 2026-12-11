@@ -1,6 +1,6 @@
 # RFINE
 
-**RFI Filtering for Impulsive and Non-stationary Emission** — automatic RFI excision for single-pulse (FRB)
+**Radio-Frequency INterference Excision** — automatic RFI excision for single-pulse (FRB)
 searches in SIGPROC filterbank data.
 
 RFINE cleans a filterbank *before* a single-pulse search (e.g. Heimdall + FETCH) and writes a

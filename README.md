@@ -1,6 +1,6 @@
 # RFINE
 
-**RFI Filtering for Impulsive and Non-stationary Emission** — automatic removal of radio-frequency interference
+**Radio-Frequency INterference Excision** — automatic removal of radio-frequency interference
 from SIGPROC filterbank data before a single-pulse (FRB) search, with a dispersion veto that protects dispersed
 signals.
 

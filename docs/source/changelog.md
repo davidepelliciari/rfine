@@ -8,7 +8,7 @@
 - Faster serial code (about 2.3x on L-band data), with unchanged results: cache-sized element-wise passes,
   exact integer medians and sums for 8-bit data, no full-block copies in the step-3 veto, output spectrum of
   step 2 computed while writing.
-- Renamed to **RFINE** (RFI Filtering for Impulsive and Non-stationary Emission): repository `rfine`, Python
+- Renamed to **RFINE** (Radio-Frequency INterference Excision): repository `rfine`, Python
   package `rfine` (the old `frbclean` package is kept as a deprecated alias).
 - Step 1: optional multi-pass channel mask (`--mask-passes`) and intermittent-RFI criterion
   (`--mask-pct`), both off by default; block statistics saved in the diagnostic `.npz`.
