@@ -653,10 +653,15 @@ def run_clean(path, out, cfg: CleanConfig | None = None, verbose: bool = True, r
     if verbose:
         print(f"{fb.path}: {fb.nchans} canali, tsamp {fb.tsamp * 1e6:.3g} us, {fb.duration:.1f} s, {fb.nbits} bit")
         print("Primo passaggio: salti di livello")
+    t_pass = time.time()
     cps = detect_changepoints(fb, cfg, verbose, nproc) if cfg.changepoints else None
+    times = dict(changepoints_s=time.time() - t_pass)
     if verbose:
+        print(f"  primo passaggio: {times['changepoints_s']:.0f} s")
         print("Secondo passaggio: livello e rumore per canale")
+    t_pass = time.time()
     stats = compute_stats(fb, cfg, cps, verbose, nproc)
+    times["stats_s"] = time.time() - t_pass
     mask, reasons = build_mask(fb, stats, cfg)
     if verbose:
         print(f"  canali mascherati: {int(mask.sum())} "
@@ -700,8 +705,9 @@ def run_clean(path, out, cfg: CleanConfig | None = None, verbose: bool = True, r
         protected.extend(res["protected"])
         veto_checked += res["veto_checked"]
         veto_time += res["veto_time"]
-        if verbose and ib % 50 == 0:
+        if verbose and (ib % 50 == 0 or res["c1"] >= nsamp):
             print(f"  pulizia: {min(1, res['c1'] / nsamp) * 100:5.1f}%  ({time.time() - t0:.0f} s)", flush=True)
+    times["clean_s"] = time.time() - t0
 
     ft = np.array(flag_time) if flag_time else np.zeros((0, 2))
     summary = dict(
@@ -718,7 +724,7 @@ def run_clean(path, out, cfg: CleanConfig | None = None, verbose: bool = True, r
         frac_saturated=n_sat / max(1, nsamp * fb.nchans),
         protected_events=protected,
         veto_events_checked=veto_checked,
-        veto_time_s=veto_time, nproc=int(nproc),
+        veto_time_s=veto_time, nproc=int(nproc), pass_times=times,
         worst_blocks=[dict(t=float(a), frac_cells=float(b)) for a, b in ft[np.argsort(-ft[:, 1])[:20]]] if ft.size else [],
         runtime_s=time.time() - t_start)
     rpath = Path(report) if report else Path(str(out) + ".clean.json")
