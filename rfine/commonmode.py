@@ -41,7 +41,7 @@ from pathlib import Path
 import numpy as np
 
 from ._fast import med_mad
-from .parallel import block_rng, context, preallocate, run_blocks, write_at
+from .parallel import block_rng, context, limit_nproc, preallocate, run_blocks, write_at
 from .sigproc import Filterbank, pack_bits, write_header
 
 MAD2SIG = 1.4826
@@ -240,6 +240,8 @@ def run_commonmode(path, out, cfg: CommonModeConfig | None = None, verbose=True,
     last = 0.0
     starts = list(range(0, nsamp, nper))
     ctx = dict(path=fb.path, nper=nper, nsamp=nsamp)
+    # memory of one block: raw block + its float32 copy
+    nproc = limit_nproc(nproc, nper * nch * (fb.bytes_per_samp // max(1, nch) + 4), verbose)
     stats = list(run_blocks(_block_stats, starts, nproc, ctx))
     preallocate(out, header, nsamp * fb.bytes_per_samp)
     ctx.update(cfg=cfg, live=live, r=r, lo=lo, hi=hi, is_int=is_int, stats=stats, hdr_len=len(header), out=str(out))

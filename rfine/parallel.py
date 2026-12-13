@@ -105,6 +105,54 @@ def write_at(path, offset: int, data: bytes):
         os.close(fd)
 
 
+def available_memory() -> int | None:
+    """Memory available to new processes [bytes]: MemAvailable, limited by the cgroup limit if any."""
+    avail = None
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    avail = int(line.split()[1]) * 1024
+                    break
+    except OSError:
+        pass
+    for lim, cur in (("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+                     ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes")):
+        try:
+            with open(lim) as f:
+                v = f.read().strip()
+            if v == "max":
+                continue
+            with open(cur) as f:
+                free = int(v) - int(f.read().strip())
+            avail = free if avail is None else min(avail, free)
+            break
+        except (OSError, ValueError):
+            continue
+    return avail
+
+
+def cap_nproc(nproc: int, bytes_per_task: int, frac: float = 0.8) -> int:
+    """Number of processes such that nproc * bytes_per_task stays within `frac` of the available memory
+    (at least 1). The output does not depend on the number of processes, so this only changes the speed."""
+    nproc = max(1, int(nproc))
+    if nproc == 1 or bytes_per_task <= 0:
+        return nproc
+    avail = available_memory()
+    if avail is None:
+        return nproc
+    return max(1, min(nproc, int(frac * avail // bytes_per_task)))
+
+
+def limit_nproc(nproc: int, bytes_per_task: int, verbose: bool = True) -> int:
+    """cap_nproc, printing a line when the number of processes is reduced."""
+    n = cap_nproc(nproc, bytes_per_task)
+    if verbose and n < nproc:
+        print(f"  memoria: ~{bytes_per_task / 2**30:.1f} GB per processo, uso {n} processi invece di {nproc} "
+              f"(il risultato non cambia)", flush=True)
+    return n
+
+
 def default_nproc() -> int:
     """Number of CPUs available to this process."""
     try:

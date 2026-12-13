@@ -46,7 +46,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .parallel import block_rng, context, preallocate, run_blocks, write_at
+from .parallel import block_rng, context, limit_nproc, preallocate, run_blocks, write_at
 from .sigproc import Filterbank, pack_bits, write_header
 
 KDM = 4.148808e3
@@ -583,6 +583,8 @@ def run_impulses(path, out, cfg: ImpulseConfig | None = None, verbose=True, repo
     preallocate(out, header, nsamp * fb.bytes_per_samp)
     ctx = dict(cfg=cfg, geo=geo, live=live, nsamp=nsamp, nper=nper, margin=margin, lo=lo, hi=hi, path=fb.path,
                hdr_len=len(header), out=str(out))
+    # memory of one block: raw block with margins + its float32 copy
+    nproc = limit_nproc(nproc, (nper + 2 * margin) * nch * (fb.bytes_per_samp // max(1, nch) + 4), verbose)
     for res in run_blocks(_block, range(0, nsamp, nper), nproc, ctx):
         for k_, v_ in res["stats"].items():
             stats[k_] += v_

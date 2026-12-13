@@ -62,9 +62,11 @@ data and for the dithering depend only on the seed, the step and the block, so *
 for any number of processes**.
 
 Set `OMP_NUM_THREADS=1` (and `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`) so that each process uses one
-thread. Memory grows with N (about two blocks per process in flight, a few hundred MB per process for
-typical L-band files). The speed-up is limited by the disk when many processes read and write at the same
-time.
+thread. Memory grows with N: each process holds one block (a few seconds of data plus the dispersion
+margins) and its floating-point copy, from a few hundred MB for 256-channel files to 5-7 GB for 1024
+channels at 4 us. If N processes would not fit in the available memory, each step uses fewer processes and
+says so in its log (`memoria: ... uso K processi invece di N`); the output does not change. The speed-up is
+limited by the disk when many processes read and write at the same time.
 
 ## Running the steps by hand
 

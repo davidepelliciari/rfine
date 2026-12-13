@@ -36,13 +36,14 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import median_filter
 
-from .parallel import block_rng, context, preallocate, run_blocks, write_at
+from .parallel import block_rng, context, limit_nproc, preallocate, run_blocks, write_at
 from .sigproc import Filterbank, pack_bits, write_header
 from ._fast import med_mad as _med_mad
 from .survey import flag_channels, group_ranges
 
 MAD2SIG = 1.4826
 CHUNK_SAMPLES = 4096          # rows per cache-sized piece in the element-wise passes (does not change the result)
+WRITE_BYTES = 2 ** 26         # bytes per write of the cleaned block (does not change the result)
 # varianza di una normale troncata a +-3 sigma: std(troncata) = 0.9866 * sigma
 TRUNC3 = 0.98658
 
@@ -572,12 +573,27 @@ def _clean_block(c0):
     flag_time, protected = [], []
     v_n0, v_t0 = (veto.n_checked, veto.time_s) if veto is not None else (0, 0.0)
     parts = []
-    _w = parts.append
+    pos = [cx["hdr_len"] + c0 * fb.bytes_per_samp, 0]   # file offset of parts[0], bytes in parts
+
+    def _w(b):
+        # write the cleaned rows in pieces of ~64 MB instead of joining the whole block in memory
+        parts.append(b)
+        pos[1] += len(b)
+        if pos[1] >= WRITE_BYTES:
+            _flush()
+
+    def _flush():
+        if parts:
+            write_at(cx["out"], pos[0], b"".join(parts))
+            pos[0] += pos[1]
+            pos[1] = 0
+            parts.clear()
 
     c1 = min(nsamp, c0 + nper)
     e0, e1 = max(0, c0 - margin), min(nsamp, c1 + margin)
     raw_e = fb.read(e0, e1 - e0)
     z_e = _normalize(raw_e, stats, stats["loc"], scale, e0, K)
+    del raw_e                                       # memory: only the normalised block is needed from here
     z_e[:, ~live] = 0
     off = c0 - e0
     n = c1 - c0
@@ -638,7 +654,7 @@ def _clean_block(c0):
                 _w(y.astype(fb.dtype).tobytes())
         else:
             _w(y.astype(np.float32).tobytes())
-    write_at(cx["out"], cx["hdr_len"] + c0 * fb.bytes_per_samp, b"".join(parts))
+    _flush()
     return dict(c1=c1, n_cells=n_cells, n_cells_flag=n_cells_flag, n_rows=n_rows, n_rows_flag=n_rows_flag,
                 n_clip=n_clip, n_sat=n_sat, flag_time=flag_time, protected=protected,
                 veto_checked=(veto.n_checked - v_n0) if veto is not None else 0,
@@ -691,10 +707,13 @@ def run_clean(path, out, cfg: CleanConfig | None = None, verbose: bool = True, r
     veto_checked, veto_time = 0, 0.0
     header = write_header(items)
     preallocate(out, header, nsamp * fb.bytes_per_samp)
+    # memory of one block: raw extended block + its float32 normalisation (+ margin for the temporaries)
+    per_block = int((nper + 2 * margin) * fb.nchans * (fb.bytes_per_samp / fb.nchans + 4))
+    nproc_used = limit_nproc(nproc, per_block, verbose)
     ctx = dict(cfg=cfg, stats=stats, scale=scale, live=live, veto=veto, nsamp=nsamp, nper=nper, margin=margin,
                ncell=ncell, K=K, mean_o=mean_o, sig_o=sig_o, lo=lo, hi=hi, path=fb.path, hdr_len=len(header),
                out=str(out))
-    for ib, res in enumerate(run_blocks(_clean_block, range(0, nsamp, nper), nproc, ctx)):
+    for ib, res in enumerate(run_blocks(_clean_block, range(0, nsamp, nper), nproc_used, ctx)):
         n_cells += res["n_cells"]
         n_cells_flag += res["n_cells_flag"]
         n_rows += res["n_rows"]
@@ -724,7 +743,7 @@ def run_clean(path, out, cfg: CleanConfig | None = None, verbose: bool = True, r
         frac_saturated=n_sat / max(1, nsamp * fb.nchans),
         protected_events=protected,
         veto_events_checked=veto_checked,
-        veto_time_s=veto_time, nproc=int(nproc), pass_times=times,
+        veto_time_s=veto_time, nproc=int(nproc), nproc_clean=int(nproc_used), pass_times=times,
         worst_blocks=[dict(t=float(a), frac_cells=float(b)) for a, b in ft[np.argsort(-ft[:, 1])[:20]]] if ft.size else [],
         runtime_s=time.time() - t_start)
     rpath = Path(report) if report else Path(str(out) + ".clean.json")

@@ -40,7 +40,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .parallel import block_rng, context, preallocate, run_blocks, write_at
+from .parallel import block_rng, context, limit_nproc, preallocate, run_blocks, write_at
 from .sigproc import Filterbank, pack_bits, write_header
 from .spectrum import continuum, find_lines
 
@@ -482,6 +482,8 @@ def subtract(path, out, fams, cfg: PeriodicConfig, verbose=True, tmax=None, spec
     preallocate(out, header, nsamp * fb.bytes_per_samp)
     ctx = dict(path=fb.path, nseg=nseg, nsamp=nsamp, fams=fams, cfg=cfg, lo=lo, hi=hi, hdr_len=len(header),
                out=str(out), return_y=stream)
+    # memory of one segment: raw segment + the output segment
+    nproc = limit_nproc(nproc, 2 * min(nseg, nsamp) * fb.bytes_per_samp, verbose)
     for s0, vr, y in run_blocks(_seg_worker, range(0, nsamp, nseg), nproc, ctx):
         if sp is not None:
             sp.feed(y)
