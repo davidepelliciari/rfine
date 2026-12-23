@@ -797,11 +797,12 @@ def run_clean(path, out, cfg: CleanConfig | None = None, verbose: bool = True, r
         runtime_s=time.time() - t_start)
     rpath = Path(report) if report else Path(str(out) + ".clean.json")
     rpath.write_text(json.dumps(summary, indent=2, default=lambda o: o.item() if hasattr(o, "item") else str(o)))
+    lv = level_variability(stats, mask)[0]
     np.savez_compressed(str(rpath)[:-5] + ".npz" if str(rpath).endswith(".json") else str(rpath) + ".npz",
                         loc=stats["loc"], scale=stats["scale"], centers_s=stats["centers"] * ts,
                         changepoints_s=stats["changepoints"] * ts,
                         mask=mask, flag_time=ft,
-                        level_var=_lv if (_lv := level_variability(stats, mask)[0]) is not None else np.zeros(0),
+                        level_var=lv if lv is not None else np.zeros(0),
                         blk_std=stats["blk_std"].astype(np.float32), blk_kurt=stats["blk_kurt"].astype(np.float32),
                         blk_outfrac=stats["blk_outfrac"].astype(np.float32))
     if verbose:
