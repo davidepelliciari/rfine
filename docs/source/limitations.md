@@ -47,6 +47,9 @@ search.
   less than half of the time does not move it. It is handled by cell replacement (step 1) and impulse
   removal (step 3), but channels with persistent intermittent interference may remain unmasked. The
   optional `--mask-pct 90` addresses this.
+- Interference that switches on and off (for example once per second) with a small amplitude in each
+  channel changes neither the noise nor the kurtosis of a channel, but its sum over tens of channels is
+  strong. The optional `--mask-level` masks such channels from the stability of their level.
 - The noise criterion compares each channel with its neighbours: a block of interference as wide as half
   of the comparison window hides the channels at its edges. The optional `--mask-passes 3` addresses
   this.

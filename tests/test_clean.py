@@ -179,3 +179,36 @@ def test_mask_intermittent_rfi(tmp_path):
     assert any("p90" in r for r in new["masked_channels"].get("20", [])), new["masked_channels"]
     assert "40" not in new["masked_channels"]
     assert set(new["masked_channels"]) == {"20"}, new["masked_channels"]
+
+
+def _gated_fil(path, gated=True, seed=3):
+    """64 channels, 256 us, 60 s, 8 bit: white noise, a common gain jump at 23.3 s, and (if gated) RFI of
+    +0.15 sigma in channels 20-29, on 0.6 s and off 0.4 s every second (weak per channel, strong summed)."""
+    from rfine.sigproc import write_header
+    nch, ts, n = 64, 256e-6, int(60 / 256e-6)
+    items = [("HEADER_START", None), ("source_name", "G"), ("machine_id", 0), ("telescope_id", 0), ("data_type", 1),
+             ("fch1", 415.85), ("foff", -0.23), ("nchans", nch), ("nbits", 8), ("tstart", 60000.0),
+             ("tsamp", ts), ("nifs", 1), ("HEADER_END", None)]
+    rng = np.random.default_rng(seed)
+    t = np.arange(n) * ts
+    x = rng.normal(0, 1, (n, nch))
+    if gated:
+        x[:, 20:30] += 0.15 * (np.mod(t - 0.04, 1.0) >= 0.4)[:, None]
+    y = (128 + 12 * x) * np.where(t >= 23.3, 1.03, 1.0)[:, None]
+    with open(path, "wb") as f:
+        f.write(write_header(items))
+        f.write(np.clip(np.rint(y), 0, 255).astype(np.uint8).tobytes())
+
+
+def test_mask_level_gated_rfi(tmp_path):
+    """mask_level masks exactly the channels with gated RFI, which the other criteria miss, and nothing on
+    clean data with a common gain jump."""
+    _gated_fil(tmp_path / "g.fil")
+    off = run_clean(tmp_path / "g.fil", tmp_path / "o.fil", CleanConfig(), verbose=False)
+    on = run_clean(tmp_path / "g.fil", tmp_path / "m.fil", CleanConfig(mask_level=True), verbose=False)
+    masked = lambda s: sorted(int(c) for c in s["masked_channels"])
+    assert masked(off) == []
+    assert masked(on) == list(range(20, 30))
+    _gated_fil(tmp_path / "c.fil", gated=False)
+    clean = run_clean(tmp_path / "c.fil", tmp_path / "cm.fil", CleanConfig(mask_level=True), verbose=False)
+    assert masked(clean) == []

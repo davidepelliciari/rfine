@@ -2,6 +2,11 @@
 
 ## 0.1 (development)
 
+- Step 1: optional level-stability criterion for the channel mask (`--mask-level`, off by default):
+  masks channels whose level jumps between 0.2-s windows more than the rest of the band, after removing the
+  part common to all channels. It finds gated or bursty interference that is weak in each channel (a few
+  tenths of sigma) and invisible to the noise, kurtosis and outlier criteria. Per-channel level
+  variability saved in the diagnostic `.npz` (`level_var`).
 - Parallel execution: `--nproc N` in `rfi_pipeline.py` and in every step; the output does not depend on N.
   The random numbers (replacement noise, dithering) are now drawn per block (from the seed, the step and the
   block index), so the output differs from earlier versions only in the noise realisation.

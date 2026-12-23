@@ -61,6 +61,8 @@ class CleanConfig:
     # aggiornamenti della maschera, disattivati di default (versione validata dalla campagna di completezza):
     mask_passes: int = 1          # passaggi della maschera (consigliato 3): dal secondo i canali gia' mascherati escono dai riferimenti
     mask_pct: float = 0.0         # percentile nel tempo della kurtosis per l'RFI intermittente (consigliato 90; 0 = disattivato)
+    mask_level: bool = False      # maschera i canali con livello instabile su scale di stat_window (RFI a pacchetti)
+    level_min_ratio: float = 1.5  # ... solo se la variabilita' del livello supera questo multiplo della mediana sui canali
     mask_block: float = 4.0       # durata dei blocchi per le statistiche della maschera [s]
     mask_stride: int = 4          # un campione ogni mask_stride per le statistiche della maschera
     mask_chans: list = field(default_factory=list)   # canali da mascherare (indici del file)
@@ -292,6 +294,7 @@ def compute_stats(fb: Filterbank, cfg: CleanConfig, changepoints=None, verbose=T
         if verbose and (time.time() - last > 10 or w1 == nwin):
             last = time.time()
             print(f"  statistiche: {w1 / nwin * 100:5.1f}%  ({time.time() - t0:.0f} s)", flush=True)
+    loc_raw = loc.copy()                        # livelli prima della mediana mobile (criterio mask_level)
     # mediana mobile dentro ogni segmento
     if cfg.norm_span > 1:
         for si in np.unique(segs):
@@ -301,7 +304,7 @@ def compute_stats(fb: Filterbank, cfg: CleanConfig, changepoints=None, verbose=T
                 loc[sel] = median_filter(loc[sel], size=(span, 1), mode="nearest")
                 sca[sel] = median_filter(sca[sel], size=(span, 1), mode="nearest")
     centers = wins.mean(1)
-    return dict(loc=loc, scale=sca, kurt=kur, outfrac=ouf, centers=centers, wins=wins, segs=segs,
+    return dict(loc=loc, loc_raw=loc_raw, scale=sca, kurt=kur, outfrac=ouf, centers=centers, wins=wins, segs=segs,
                 seg_edges=seg_edges, changepoints=cps,
                 blk_std=np.array(blk["std"]), blk_kurt=np.array(blk["kurt"]), blk_outfrac=np.array(blk["outfrac"]))
 
@@ -375,12 +378,58 @@ def build_mask(fb: Filterbank, stats: dict, cfg: CleanConfig):
                 excl[c] = True
             if not new and ip > 0:
                 break
+    if cfg.auto_mask and cfg.mask_level and "loc_raw" in stats:
+        excl = np.zeros(fb.nchans, bool)
+        excl[list(reasons)] = True
+        v, zv = level_variability(stats, excl)
+        if v is not None:
+            mv = np.median(v[np.isfinite(v)])
+            for c in np.flatnonzero((zv > cfg.chan_z) & (v > cfg.level_min_ratio * mv) & ~excl):
+                reasons.setdefault(int(c), []).append(f"livello instabile z={zv[c]:+.1f} ({v[c] / mv:.1f}x)")
     dead = np.median(stats["scale"], 0) <= 0
     for c in np.flatnonzero(dead):
         reasons.setdefault(int(c), []).append("rumore nullo")
     mask = np.zeros(fb.nchans, bool)
     mask[list(reasons)] = True
     return mask, dict(sorted(reasons.items()))
+
+
+def level_variability(stats: dict, exclude=None, trim: float = 0.01):
+    """
+    Variabilita' del livello di ogni canale da una finestra di stat_window alla successiva, in unita' del
+    rumore del canale e senza la parte comune a tutti i canali (salti di guadagno, modo comune).
+
+    u[k, c] = (livello[k, c] - mediana_k livello[., c]) / sigma_c, meno la mediana su c a ogni finestra k;
+    d[k, c] = u[k+1, c] - u[k, c] per tutte le finestre consecutive (anche a cavallo dei salti di livello: un salto
+    comune a tutti i canali sparisce con la mediana su c, uno confinato in alcuni canali e' proprio il segnale cercato);
+    v_c = scarto quadratico medio di d nel tempo, tolto l'1% dei |d| piu' grandi (un singolo evento, come un
+    FRB, sposta una sola finestra). In un canale pulito v_c ~ sqrt(2 / n) (n campioni per finestra), uguale
+    per tutti i canali: il confronto e' con la distribuzione su tutta la banda (z robusto di log v_c), non con
+    i vicini, cosi' anche una banda interferita larga molti canali non contamina il riferimento.
+    Restituisce (v, z), oppure (None, None) con meno di 10 coppie di finestre.
+    """
+    L = np.asarray(stats["loc_raw"], np.float64)
+    nwin, nch = L.shape
+    sig = np.median(stats["scale"], 0).astype(np.float64)
+    live = sig > 0
+    if exclude is not None:
+        live &= ~np.asarray(exclude, bool)
+    if nwin < 12 or live.sum() < 8:
+        return None, None
+    u = np.zeros_like(L)
+    u[:, live] = (L[:, live] - np.median(L[:, live], 0)) / sig[live]
+    u[:, live] -= np.median(u[:, live], 1, keepdims=True)
+    d = np.diff(u, axis=0)
+    a = np.sort(np.abs(d), axis=0)
+    keep = max(1, int(np.floor((1 - trim) * a.shape[0])))
+    v = np.sqrt(np.mean(a[:keep] ** 2, axis=0))
+    v[~live] = np.nan
+    lv = np.log(v[live])
+    m = np.median(lv)
+    s = MAD2SIG * np.median(np.abs(lv - m))
+    z = np.full(nch, np.nan)
+    z[live] = (lv - m) / s if s > 0 else 0.0
+    return v, np.nan_to_num(z, nan=-np.inf)
 
 
 def _interp_rows(arr: np.ndarray, centers: np.ndarray, samples: np.ndarray) -> np.ndarray:
@@ -752,6 +801,7 @@ def run_clean(path, out, cfg: CleanConfig | None = None, verbose: bool = True, r
                         loc=stats["loc"], scale=stats["scale"], centers_s=stats["centers"] * ts,
                         changepoints_s=stats["changepoints"] * ts,
                         mask=mask, flag_time=ft,
+                        level_var=_lv if (_lv := level_variability(stats, mask)[0]) is not None else np.zeros(0),
                         blk_std=stats["blk_std"].astype(np.float32), blk_kurt=stats["blk_kurt"].astype(np.float32),
                         blk_outfrac=stats["blk_outfrac"].astype(np.float32))
     if verbose:
